@@ -9,6 +9,7 @@ author: Vegard IT GmbH (https://vegardit.com)
 branding:
   color: green
   icon: package
+
 inputs:
   version:
     default: any
@@ -16,6 +17,7 @@ inputs:
   use-cache:
     default: 'true'
     description: if the downloaded yq binary should be cached using the GHA caching service
+
 outputs:
   path:
     value: ${{ steps.YQ-SETUP.outputs.path }}
@@ -23,6 +25,7 @@ outputs:
   version:
     value: ${{ steps.YQ-SETUP.outputs.version }}
     description: Version of the installed yq program
+
 runs:
   using: 'composite'
   steps:
@@ -43,6 +46,7 @@ runs:
         curl "${args[@]}" \
           -d "{\"repository\":\"${GITHUB_REPOSITORY}\",\"action\":\"${GITHUB_ACTION_REPOSITORY}\"}" \
           "https://actions.enforce.dev/actions/v1/record" >/dev/null 2>&1 || true
+
     ##################################################
     # Setup Cache
     ##################################################
@@ -53,6 +57,7 @@ runs:
       with:
         path: ${{ runner.temp }}/yq
         key: ${{ runner.os }}-${{ runner.arch }}-yq-${{ inputs.version }}
+
     ##################################################
     # Install yq
     ##################################################
@@ -71,9 +76,13 @@ runs:
           "${1:-$app_home/$app_target_bin}" --version | grep -o '[^ ]*$' | grep -o '[^/]*$' | cut -c2-
         }
 
+        function sanitize() {
+          printf '%s' "$1" | tr -d '\n\r'
+        }
+
         INPUTS_VERSION_LOWERCASE="$(tr '[:upper:]' '[:lower:]' <<<"$INPUTS_VERSION")"
 
-        if [[ $INPUTS_VERSION_LOWERCASE == 'any' ]] && hash yq &>/dev/null; then
+        if [[ "$INPUTS_VERSION_LOWERCASE" == 'any' ]] && hash yq &>/dev/null; then
 
           # set outputs
           echo "need_cache_update=false" | tee -a "$GITHUB_OUTPUT"
@@ -81,7 +90,8 @@ runs:
             Windows) echo "path=$(cygpath -w "$(which yq)")" | tee -a "$GITHUB_OUTPUT" ;;
             *)       echo "path=$(which yq)" | tee -a "$GITHUB_OUTPUT" ;;
           esac
-          echo "version=$(get_installed_version "$(which yq)")" | tee -a "$GITHUB_OUTPUT"
+          raw_version="$(get_installed_version "$(which yq)")" || true
+          echo "version=$(sanitize "$raw_version")" | tee -a "$GITHUB_OUTPUT"
 
         else
 
@@ -119,7 +129,7 @@ runs:
 
           function get_latest_version() {
             # temporary workaround for https://github.com/curl/curl/issues/13845
-            if [[ $RUNNER_OS == "Windows" ]]; then
+            if [[ "$RUNNER_OS" == "Windows" ]]; then
               (set -x; powershell -Command "(Invoke-WebRequest -Uri '$APP_REPO_ROOT/releases/latest' -Method Head -MaximumRedirection 0 -ErrorAction Ignore -UseBasicParsing).Headers.Location" | grep -o '[^/]*$' | cut -c2-)
               return
             fi
@@ -148,7 +158,7 @@ runs:
             latest)
               if [[ -f "$app_home/$app_target_bin" ]]; then
                 latest_app_version=$(get_latest_version)
-                if [[ $latest_app_version != "$(get_installed_version)" ]]; then
+                if [[ "$latest_app_version" != "$(get_installed_version)" ]]; then
                   download_app "$latest_app_version"
                 fi
               else
@@ -157,7 +167,7 @@ runs:
               ;;
             *) # install specific release
               if [[ -f "$app_home/$app_target_bin" ]]; then
-                if [[ $(get_installed_version) != "v$INPUTS_VERSION" ]]; then
+                if [[ "$(get_installed_version)" != "v$INPUTS_VERSION" ]]; then
                   download_app "$INPUTS_VERSION"
                 fi
               else
@@ -166,12 +176,13 @@ runs:
               ;;
           esac
 
-          echo "$RUNNER_TEMP/yq" >> "$GITHUB_PATH"
+          sanitize "$RUNNER_TEMP/yq" >> "$GITHUB_PATH"
+          echo >> "$GITHUB_PATH"
 
           # prepare cache update
-          if [[ $INPUTS_USE_CACHE == 'true' && ${ACT:-} != 'true' ]]; then # $ACT is set when running via nektos/act
-            if [[ $app_downloaded == 'true' ]]; then
-              if [[ $CACHE_HIT == 'true' ]]; then
+          if [[ "$INPUTS_USE_CACHE" == 'true' && "${ACT:-}" != 'true' ]]; then # $ACT is set when running via nektos/act
+            if [[ "$app_downloaded" == 'true' ]]; then
+              if [[ "$CACHE_HIT" == 'true' ]]; then
                 gh extension install actions/gh-actions-cache || true
                 gh actions-cache delete "$CACHE_CACHE_KEY" --confirm || true
               fi
@@ -189,10 +200,12 @@ runs:
             Windows) echo "path=$(cygpath -w "$app_home/$app_target_bin")" | tee -a "$GITHUB_OUTPUT" ;;
             *)       echo "path=$app_home/$app_target_bin" | tee -a "$GITHUB_OUTPUT" ;;
           esac
-          echo "version=$(get_installed_version)" | tee -a "$GITHUB_OUTPUT"
+          raw_version="$(get_installed_version)" || true
+          echo "version=$(sanitize "$raw_version")" | tee -a "$GITHUB_OUTPUT"
 
         fi
         echo '::endgroup::'
+
     - name: 'yq: cache update'
       uses: chainguard-actions/actions-cache/save@2d1e8143d682aedf4ca5ea1721581d0ce7952a98 # v5
       if: ${{ steps.YQ-SETUP.outputs.need_cache_update == 'true' }}
